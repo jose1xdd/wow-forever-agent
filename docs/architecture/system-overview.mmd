@@ -1,0 +1,21 @@
+flowchart LR
+    User["Jugador"] --> OC["OpenCode: agente azeroth-companion"]
+    OC -->|"MCP por STDIO: docker compose run --rm -T mcp"| MCP
+    OC -->|"busqueda web nativa, si hace falta"| Web["Paginas publicas"]
+
+    subgraph Docker["Docker Compose"]
+        MCP["MCP: proceso temporal Python"]
+        CLI["Indexador / migraciones: procesos temporales Python"]
+        PG["PostgreSQL + pgvector: servicio persistente"]
+        Data["Volumen azeroth_pgdata"]
+        Cache["Volumen azeroth_model_cache"]
+        MCP -->|"SQLAlchemy / psycopg"| PG
+        CLI -->|"SQLAlchemy / Alembic"| PG
+        MCP -->|"modelo E5 local, CPU"| Cache
+        CLI -->|"modelo E5 local, CPU"| Cache
+        PG -->|"datos de la base"| Data
+    end
+
+    Operator["Operador: docker compose run"] --> CLI
+    MCP -->|"ingesta HTTPS autorizada"| Web
+    CLI -->|"ingesta HTTPS autorizada"| Web

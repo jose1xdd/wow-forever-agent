@@ -6,12 +6,14 @@ import re
 import socket
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import urljoin, urlsplit, urlunsplit
+from pathlib import Path
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
 import yaml
 from bs4 import BeautifulSoup
+from pypdf import PdfReader
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -164,6 +166,8 @@ def extract_html(raw: bytes) -> dict:
 
 
 def evidence_status(source: Source, title: str, body: str) -> str:
+    if source.trust == "user_supplied":
+        return "user_supplied"
     if source.trust == "official":
         return "official"
     if "theorycraft" in (title + body[:1200]).lower() or "not checked in game" in body.lower():
@@ -271,6 +275,150 @@ def ingest_html(db: Session, url: str, raw: bytes) -> dict:
 def ingest_url(db: Session, url: str) -> dict:
     url, body, _ = fetch_public(db, url)
     return ingest_html(db, url, body)
+
+
+def pdf_metadata(path: Path) -> dict:
+    """Extract searchable text and dates from a local PDF without executing content."""
+    if path.suffix.lower() != ".pdf" or not path.is_file():
+        raise ValueError("Expected a readable PDF file")
+    if path.stat().st_size > 50 * 1024 * 1024:
+        raise ValueError("PDF exceeds the 50 MiB import limit")
+    reader = PdfReader(str(path), strict=False)
+    if reader.is_encrypted:
+        try:
+            if not reader.decrypt(""):
+                raise ValueError("Encrypted PDFs are not supported")
+        except NotImplementedError as exc:
+            raise ValueError("Encrypted PDFs are not supported") from exc
+    if len(reader.pages) > 250:
+        raise ValueError("PDF exceeds the 250-page import limit")
+    text = "\n".join(page.extract_text() or "" for page in reader.pages)
+    body = "\n".join(" ".join(line.split()) for line in text.splitlines() if line.strip())
+    if len(body) < 200:
+        raise ValueError("PDF contains too little extractable text")
+    if "wow" not in body.lower() and "warcraft" not in body.lower():
+        raise ValueError("PDF does not appear to be about World of Warcraft")
+    metadata = reader.metadata
+    return {
+        "title": path.stem[:500],
+        "body": body[:200_000],
+        "created_at": metadata.creation_date if metadata else None,
+        "updated_at": metadata.modification_date if metadata else None,
+    }
+
+
+def local_guide_metadata(title: str, body: str) -> dict:
+    # Infer class/spec only from the document title. Guide bodies often compare
+    # several classes/specs, which would otherwise produce false metadata.
+    lower = title.lower()
+    class_map = {
+        "chamán": "Shaman", "shaman": "Shaman", "paladín": "Paladin",
+        "paladin": "Paladin", "cazador": "Hunter", "hunter": "Hunter",
+        "brujo": "Warlock", "warlock": "Warlock", "mago": "Mage",
+        "mage": "Mage", "sacerdote": "Priest", "priest": "Priest",
+        "guerrero": "Warrior", "warrior": "Warrior", "pícaro": "Rogue",
+        "picaro": "Rogue", "rogue": "Rogue", "druida": "Druid", "druid": "Druid",
+    }
+    spec_map = {
+        "mejora": "Enhancement", "enhancement": "Enhancement",
+        "elemental": "Elemental", "restauración": "Restoration",
+        "restauracion": "Restoration", "restoration": "Restoration",
+        "retribución": "Retribution", "retribucion": "Retribution",
+        "retribution": "Retribution", "sombra": "Shadow", "shadow": "Shadow",
+        "fuego": "Fire", "fire": "Fire", "escarcha": "Frost", "frost": "Frost",
+        "arcano": "Arcane", "arcane": "Arcane", "equilibrio": "Balance",
+        "balance": "Balance", "feral": "Feral", "sanación": "Restoration",
+        "sanacion": "Restoration",
+    }
+    classes = {value for key, value in class_map.items()
+               if re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", lower)}
+    specs = {value for key, value in spec_map.items()
+             if re.search(r"(?<!\w)" + re.escape(key) + r"(?!\w)", lower)}
+    metadata = classify(title, body)
+    metadata.update({
+        "category": "leveling",
+        "class_name": next(iter(classes)) if len(classes) == 1 else None,
+        "specialization": next(iter(specs)) if len(specs) == 1 else None,
+        "activity": "leveling",
+    })
+    return metadata
+
+
+def ingest_local_pdf(db: Session, file_path: str | Path) -> dict:
+    """Index one explicitly selected, local, text-based player guide PDF."""
+    path = Path(file_path).expanduser().resolve(strict=True)
+    item = pdf_metadata(path)
+    source = db.scalar(select(Source).where(Source.name == "Guías WoW Forever del jugador"))
+    if source is None:
+        source = Source(name="Guías WoW Forever del jugador", domain="local-files",
+                        trust="user_supplied", seeds=[], refresh_hours=87600)
+        db.add(source)
+        db.flush()
+    metadata = local_guide_metadata(item["title"], item["body"])
+    content_hash = hashlib.sha256(item["body"].encode("utf-8")).hexdigest()
+    canonical_url = "local://guides/" + quote(path.name, safe="")
+    old = db.scalar(select(Document).where(Document.canonical_url == canonical_url,
+                                            Document.status == "current"))
+    existing = db.scalar(select(Document).where(Document.canonical_url == canonical_url,
+                                                 Document.content_hash == content_hash))
+    if old and old.content_hash == content_hash:
+        old.extracted_at = datetime.now(timezone.utc)
+        old.evidence_status = "user_supplied"
+        old.category = metadata["category"]
+        old.language = "es"
+        old.class_name = metadata["class_name"]
+        old.specialization = metadata["specialization"]
+        old.activity = metadata["activity"]
+        old.published_at = item["created_at"]
+        old.updated_at_source = item["updated_at"]
+        db.commit()
+        return {"status": "unchanged", "document_id": old.id, "title": old.title}
+    if old:
+        old.status = "superseded"
+    if existing:
+        existing.status = "current"
+        existing.extracted_at = datetime.now(timezone.utc)
+        db.commit()
+        return {"status": "restored", "document_id": existing.id, "title": existing.title}
+    chunks = split_chunks(item["body"])
+    vectors = encoder.encode(chunks)
+    doc = Document(
+        source_id=source.id, canonical_url=canonical_url, domain="local-files",
+        title=item["title"], category=metadata["category"], language="es",
+        class_name=metadata["class_name"], specialization=metadata["specialization"],
+        activity=metadata["activity"], published_at=item["created_at"],
+        updated_at_source=item["updated_at"], content_hash=content_hash,
+        status="current", evidence_status="user_supplied", body=item["body"],
+    )
+    db.add(doc)
+    db.flush()
+    for ordinal, text in enumerate(chunks):
+        db.add(DocumentChunk(
+            document_id=doc.id, ordinal=ordinal, text=text,
+            text_search=func.to_tsvector("simple", text),
+            embedding=vectors[ordinal] if vectors else None,
+            embedding_model=settings.wow_embedding_model if vectors else None,
+        ))
+    db.commit()
+    return {"status": "created", "document_id": doc.id, "title": doc.title,
+            "chunks": len(chunks), "class_name": doc.class_name,
+            "specialization": doc.specialization}
+
+
+def ingest_local_pdf_folder(db: Session, folder: str | Path) -> dict:
+    path = Path(folder).expanduser().resolve(strict=True)
+    if not path.is_dir():
+        raise ValueError("Expected a directory")
+    results = []
+    for pdf in sorted(path.glob("*.pdf")):
+        try:
+            results.append({"file": pdf.name, **ingest_local_pdf(db, pdf)})
+        except Exception as exc:
+            db.rollback()
+            results.append({"file": pdf.name, "error": str(exc)[:500]})
+    return {"processed": len(results),
+            "indexed": sum("error" not in result for result in results),
+            "results": results}
 
 
 def refresh_sources(db: Session, source_name: str | None = None, full: bool = False) -> dict:

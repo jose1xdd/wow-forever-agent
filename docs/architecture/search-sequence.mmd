@@ -1,0 +1,25 @@
+sequenceDiagram
+    actor Jugador
+    participant OpenCode
+    participant MCP as MCP STDIO
+    participant Retrieval as search_knowledge
+    participant Encoder as E5Encoder local
+    participant DB as PostgreSQL + pgvector
+
+    Jugador->>OpenCode: Pregunta sobre WoW Forever
+    OpenCode->>MCP: wow_search_knowledge(query, filtros)
+    MCP->>Retrieval: search_knowledge(db, query, filtros)
+    Retrieval->>DB: Consulta textual (tsvector / tsquery)
+    DB-->>Retrieval: Fragmentos ordenados por rango textual
+    Retrieval->>Encoder: encode(query, query=True)
+    alt Modelo disponible
+        Encoder-->>Retrieval: Vector normalizado
+        Retrieval->>DB: Vecinos por distancia coseno (modelo coincidente)
+        DB-->>Retrieval: Fragmentos semanticos
+    else Modelo deshabilitado o fallo
+        Encoder-->>Retrieval: None (solo busqueda textual)
+    end
+    Retrieval->>Retrieval: Fusion de rangos, filtros y vigencia
+    Retrieval-->>MCP: Resultados con fuente, build y advertencias
+    MCP-->>OpenCode: Respuesta de la herramienta
+    OpenCode-->>Jugador: Respuesta con evidencia o incertidumbre

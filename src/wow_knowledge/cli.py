@@ -6,7 +6,10 @@ import json
 import httpx
 
 from wow_knowledge.database import SessionLocal
-from wow_knowledge.ingestion import allowed_source, ingest_url, normalize_url, refresh_sources, sync_sources
+from wow_knowledge.ingestion import (
+    allowed_source, ingest_local_pdf_folder, ingest_url, normalize_url,
+    refresh_sources, sync_sources,
+)
 from wow_knowledge.retrieval import search_knowledge
 
 
@@ -16,6 +19,8 @@ def main() -> None:
     sub.add_parser("init-sources")
     ingest = sub.add_parser("ingest")
     ingest.add_argument("url")
+    ingest_pdfs = sub.add_parser("ingest-pdf-folder")
+    ingest_pdfs.add_argument("folder")
     find = sub.add_parser("search")
     find.add_argument("query")
     refresh = sub.add_parser("refresh")
@@ -40,6 +45,9 @@ def main() -> None:
                 except ValueError:
                     pass
                 parser.exit(1, f"Cannot index URL: {exc}\n")
+        elif args.action == "ingest-pdf-folder":
+            sync_sources(db)
+            result = ingest_local_pdf_folder(db, args.folder)
         elif args.action == "search":
             result = search_knowledge(db, args.query)
         else:

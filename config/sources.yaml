@@ -40,3 +40,32 @@ sources:
     seeds:
       - https://www.method.gg/wow-forever/class-guides
     refresh_hours: 72
+  - name: BootyBayBroker WoW Forever market
+    domain: bootybaybroker.com
+    trust: community
+    seeds: []
+    refresh_hours: 1
+  - name: ConquestCapped WoW Forever guides
+    domain: conquestcapped.com
+    trust: specialist
+    seeds: []
+    refresh_hours: 24
+  - name: TimeSaver WoW Forever guides
+    domain: timesaver.gg
+    trust: community
+    seeds:
+      - https://timesaver.gg/blog/wow-forever-best-professions-to-pick
+    refresh_hours: 24
+  - name: La Taberna del Gamer WoW Forever
+    domain: latabernadelgamer.com
+    trust: client_data_claimed
+    seeds:
+      - https://latabernadelgamer.com/wow/profesiones/
+      - https://latabernadelgamer.com/wow/misiones/1838-armadura-brutal/
+      - https://latabernadelgamer.com/wow/empieza/
+    refresh_hours: 24
+  - name: Guías WoW Forever del jugador
+    domain: local-files
+    trust: user_supplied
+    seeds: []
+    refresh_hours: 87600

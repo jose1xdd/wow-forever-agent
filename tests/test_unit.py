@@ -1,6 +1,9 @@
 import pytest
 
-from wow_knowledge.ingestion import check_public_host, classify, extract_html, normalize_url, split_chunks
+from wow_knowledge.ingestion import (
+    check_public_host, classify, extract_html, local_guide_metadata,
+    normalize_url, split_chunks,
+)
 
 
 def test_rejects_local_and_unsafe_urls():
@@ -34,3 +37,20 @@ def test_chunks_are_bounded():
     chunks = split_chunks("some words in a longer guide " * 100, size=300)
     assert len(chunks) > 1
     assert all(len(chunk) <= 320 for chunk in chunks)
+
+
+def test_local_spanish_guide_metadata():
+    metadata = local_guide_metadata(
+        "Guía Orco Chamán Mejora - WoW Forever 1-60",
+        "Guía de nivelación de WoW Forever para Chamán Mejora, parche 1.60.1.",
+    )
+    assert metadata["category"] == "leveling"
+    assert metadata["class_name"] == "Shaman"
+    assert metadata["specialization"] == "Enhancement"
+    assert metadata["activity"] == "leveling"
+    generic = local_guide_metadata(
+        "Guía Elfo de la Noche Cazador - WoW Forever 1-60",
+        "Esta guía menciona Arcane, Fire y Shadow al comparar otras especializaciones.",
+    )
+    assert generic["class_name"] == "Hunter"
+    assert generic["specialization"] is None

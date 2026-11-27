@@ -1,0 +1,57 @@
+erDiagram
+    SOURCES ||--o{ DOCUMENTS : publica
+    GAME_BUILDS o|--o{ DOCUMENTS : build_opcional
+    DOCUMENTS ||--o{ DOCUMENT_CHUNKS : contiene
+    DOCUMENTS ||--o{ GAME_CHANGES : evidencia
+    GAME_BUILDS ||--o{ GAME_CHANGES : build_destino
+    GAME_BUILDS o|--o{ GAME_CHANGES : build_origen_opcional
+
+    PLAYER_PROFILES ||--o{ CHARACTERS : agrupa
+    PLAYER_PROFILES ||--o{ PLAYER_MEMORIES : conserva
+    CHARACTERS o|--o{ PLAYER_MEMORIES : personaje_opcional
+
+    SOURCES {
+        int id PK
+        string domain
+        string trust
+    }
+    GAME_BUILDS {
+        int id PK
+        string version
+    }
+    DOCUMENTS {
+        int id PK
+        int source_id FK
+        int game_build_id FK
+        string canonical_url
+        string content_hash
+        string status
+    }
+    DOCUMENT_CHUNKS {
+        int id PK
+        int document_id FK
+        string text
+        vector embedding
+    }
+    GAME_CHANGES {
+        int id PK
+        int document_id FK
+        int from_build_id FK
+        int to_build_id FK
+    }
+    PLAYER_PROFILES {
+        int id PK
+        json preferences
+    }
+    CHARACTERS {
+        int id PK
+        int profile_id FK
+        string name
+        string realm
+    }
+    PLAYER_MEMORIES {
+        int id PK
+        int profile_id FK
+        int character_id FK
+        string kind
+    }

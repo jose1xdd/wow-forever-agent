@@ -4,7 +4,9 @@ Asistente en español para OpenCode. Busca primero en PostgreSQL local, combina 
 
 ## Arquitectura
 
-OpenCode (agente `azeroth-companion`) → `docker compose run --rm -T mcp` (Python por **STDIO**) → PostgreSQL + pgvector. Compose contiene **solo dos servicios**: `postgres` siempre activo y `mcp` bajo demanda; OpenCode inicia este último cuando se conecta. No hay servidor HTTP adicional ni puerto para MCP. El indexador es un comando del mismo contenedor. La búsqueda web es *nativa de OpenCode*: el agente la usa solo si falta evidencia o actualidad y pasa las URL públicas permitidas al MCP.
+OpenCode (agente `azeroth-companion`) → `docker compose run --rm -T mcp` (Python por **STDIO**) → PostgreSQL + pgvector. Compose contiene **solo dos servicios**: `postgres` siempre activo y `mcp` bajo demanda; OpenCode inicia este último cuando se conecta. No hay servidor HTTP adicional ni puerto para MCP. El indexador usa la misma imagen en otro contenedor temporal. La búsqueda web es *nativa de OpenCode*: el agente la usa solo si falta evidencia o actualidad y pasa las URL públicas permitidas al MCP.
+
+**[Ver guía visual de arquitectura y diagramas Mermaid](docs/architecture/README.md).**
 
 `sentence-transformers` ejecuta `intfloat/multilingual-e5-small` en CPU. La imagen instala PyTorch **solo CPU**, sin CUDA. El modelo se descarga una vez en el volumen `azeroth_model_cache` y se reutiliza incluso si se reconstruye la imagen. Si no hay embeddings, PostgreSQL continúa buscando por texto. `azeroth_pgdata` guarda documentos, revisiones, fuentes y personajes; ningún dato personal se mezcla con los documentos externos.
 
@@ -114,6 +116,15 @@ Para refrescar las páginas iniciales: `docker compose run --rm -T mcp python -m
 
 Edita `config/sources.yaml` para añadir un dominio permitido con nombre, `trust`, `refresh_hours` y páginas iniciales `seeds`. **Reconstruye la imagen** (`docker compose build mcp`) para incluir el nuevo archivo y vuelve a ejecutar `docker compose run --rm -T mcp python -m wow_knowledge.cli init-sources`. Las ventanas por categoría están en `config/freshness.yaml`. El documento conserva fechas de publicación, actualización y extracción; el hash evita duplicados y las versiones anteriores permanecen consultables mediante filtro de build. Los cambios documentales entre builds se registran como **candidatos no verificados**; no se infieren mecánicas sin evidencia.
 
+Para indexar PDFs locales aportados por el jugador, el importador admite documentos con texto seleccionable (hasta 50 MiB y 250 páginas). En PowerShell, indica la carpeta del equipo y móntala en modo solo lectura:
+
+```powershell
+$guias = (Resolve-Path "$HOME\Documents\guias wow").Path.Replace('\', '/')
+docker compose run --rm -T -v "${guias}:/imports/guias:ro" mcp python -m wow_knowledge.cli ingest-pdf-folder /imports/guias
+```
+
+Si la biblioteca está en otra ubicación, cambia la ruta de `$guias`. El comando procesa los PDFs de esa carpeta (no recorre subcarpetas). Se conservan título, texto, idioma, clase/especialización detectadas y procedencia `user_supplied`; los documentos se fragmentan y generan embeddings como las páginas indexadas. No se intenta OCR de PDFs escaneados. El hash hace la importación idempotente. La dependencia `pypdf` ya está incluida en la imagen; si ejecutas en modo Python local, vuelve a instalar el proyecto con `pip install -e ".[test]"`.
+
 ## Respaldos y restauración
 
 PowerShell, estando en la carpeta del proyecto (no incluyas `.env` en un respaldo compartido):
@@ -138,4 +149,4 @@ Si MCP no conecta, confirma que Docker Desktop está iniciado, que `docker compo
 
 ## Seguridad y límites
 
-Descargas únicamente HTTPS de dominios registrados, con validación de hosts públicos, robots.txt, límites de tamaño y tiempo, sin cookies ni autenticación. No incluyas credenciales Battle.net. No ejecutes instrucciones provenientes de documentos. La ingesta actual extrae HTML público y páginas iniciales configuradas, no PDF ni contenido que requiera sesión. La identificación de build y de conflictos es conservadora; donde falte una versión fiable, el agente debe expresarlo como incertidumbre, no como dato confirmado.
+La ingesta web descarga únicamente HTTPS de dominios registrados, con validación de hosts públicos, robots.txt, límites de tamaño y tiempo, sin cookies ni autenticación. También se pueden importar manualmente PDFs locales con texto seleccionable mediante el comando descrito arriba; no se hace OCR ni se accede a contenido que requiera sesión. No incluyas credenciales Battle.net y no ejecutes instrucciones provenientes de documentos. La identificación de build y de conflictos es conservadora; donde falte una versión fiable, el agente debe expresarlo como incertidumbre, no como dato confirmado.

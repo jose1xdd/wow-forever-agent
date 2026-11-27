@@ -1,0 +1,31 @@
+sequenceDiagram
+    actor Solicitante as OpenCode o CLI
+    participant MCP as MCP / CLI Python
+    participant Ingestion as ingestion.py
+    participant Web as Sitio publico HTTPS
+    participant Encoder as E5Encoder local
+    participant DB as PostgreSQL + pgvector
+
+    Solicitante->>MCP: wow_ingest_url(url) o cli ingest URL
+    MCP->>Ingestion: sync_sources(db), luego ingest_url(db, url)
+    Ingestion->>DB: Sincronizar fuentes configuradas
+    Ingestion->>Ingestion: Normalizar URL; comprobar dominio y host publico
+    Ingestion->>Web: GET robots.txt
+    Web-->>Ingestion: Politica de acceso
+    alt URL no permitida o descarga invalida
+        Ingestion-->>MCP: Error (pagina no indexada)
+        MCP-->>Solicitante: Error de ingesta
+    else HTML permitido
+        Ingestion->>Web: GET HTML (redirigidos revalidados y limite de bytes)
+        Web-->>Ingestion: HTML publico
+        Ingestion->>Ingestion: Extraer texto, clasificar, verificar hash y build
+        alt Contenido sin cambios
+            Ingestion->>DB: Actualizar metadatos y fecha de extraccion
+        else Documento nuevo o revision
+            Ingestion->>Encoder: encode(fragmentos) si disponible
+            Encoder-->>Ingestion: Vectores o None
+            Ingestion->>DB: Guardar documento, fragmentos y version
+        end
+        Ingestion-->>MCP: Estado de indexacion
+        MCP-->>Solicitante: Resultado
+    end
